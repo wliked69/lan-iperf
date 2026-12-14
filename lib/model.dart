@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'adapter_binding.dart';
 import 'latency_model.dart';
 import 'defaults.dart';
 
@@ -34,6 +35,7 @@ class Device {
 class TestConfig {
   const TestConfig({
     required this.device,
+    this.binding,
     this.protocol = Protocol.tcp,
     this.direction = Direction.bidirectional,
     this.constantLoad = false,
@@ -42,12 +44,14 @@ class TestConfig {
     this.udpMbps = 100,
   });
   final Device device;
+  final AdapterBinding? binding;
   final Protocol protocol;
   final Direction direction;
   final bool constantLoad;
   final int seconds, streams, udpMbps;
   TestConfig withSeconds(int value) => TestConfig(
     device: device,
+    binding: binding,
     protocol: protocol,
     direction: direction,
     constantLoad: constantLoad,
@@ -59,6 +63,7 @@ class TestConfig {
       seconds * (direction == Direction.downloadThenUpload ? 2 : 1);
   TestConfig withDirection(Direction value) => TestConfig(
     device: device,
+    binding: binding,
     protocol: protocol,
     direction: value,
     constantLoad: constantLoad,
@@ -76,6 +81,8 @@ class TestConfig {
     if (device.port < 1 || device.port > 65535) {
       throw const FormatException('端口范围为 1–65535');
     }
+    final bindingError = binding?.errorFor(device.host);
+    if (bindingError != null) throw FormatException(bindingError);
     if (seconds < 1 || seconds > maxTestSeconds) {
       throw const FormatException('时长范围为 1–99999 秒');
     }
@@ -94,7 +101,12 @@ class TestConfig {
     }
     return [
       '-c',
-      device.host,
+      binding?.targetHost(device.host) ?? device.host,
+      if (binding != null) ...[
+        binding!.ipv6 ? '-6' : '-4',
+        '-B',
+        binding!.address,
+      ],
       '-p',
       '${device.port}',
       '-t',
@@ -118,6 +130,7 @@ class TestConfig {
 
   Map<String, dynamic> toJson() => {
     'device': device.toJson(),
+    if (binding != null) 'binding': binding!.toJson(),
     'protocol': protocol.name,
     'direction': direction.name,
     'constantLoad': constantLoad,
@@ -127,6 +140,9 @@ class TestConfig {
   };
   factory TestConfig.fromJson(Map<String, dynamic> j) => TestConfig(
     device: Device.fromJson(j['device'] as Map<String, dynamic>),
+    binding: j['binding'] == null
+        ? null
+        : AdapterBinding.fromJson(j['binding'] as Map<String, dynamic>),
     protocol: Protocol.values.byName(j['protocol'] as String),
     direction: Direction.values.byName(j['direction'] as String? ?? 'upload'),
     constantLoad: j['constantLoad'] as bool? ?? false,

@@ -18,7 +18,7 @@ Invoke-Flutter -Arguments @('analyze')
 Invoke-Flutter -Arguments @('test')
 New-Item -ItemType Directory -Path "$projectRoot\dist" -Force | Out-Null
 if ($Target -in 'windows', 'all') {
-    Invoke-Flutter -Arguments @('build', 'windows', '--release')
+    Invoke-Flutter -Arguments @('build', 'windows', '--release', '--build-name=1.3.8', '--build-number=13')
     $windowsOut = "$projectRoot\dist\windows"
     New-Item -ItemType Directory -Path $windowsOut -Force | Out-Null
     Copy-Item -Path "$projectRoot\build\windows\x64\runner\Release\*" -Destination $windowsOut -Recurse -Force

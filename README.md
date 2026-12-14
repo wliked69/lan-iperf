@@ -1,9 +1,9 @@
-# LAN 测速 1.3.7
+# LAN 测速
 
 Windows / Android 中文图形界面，使用真实 iperf3 协议测量设备之间的带宽。
 
-- [Windows 完整运行包](https://github.com/wliked69/lan-iperf/releases/latest/download/lan-iperf-windows.zip)：解压运行 `lan_iperf.exe`，已附带 iperf3 3.22、DLL 和 C++ 运行库。
-- [安卓测试 APK](https://github.com/wliked69/lan-iperf/releases/latest/download/lan-iperf-android-debug.apk)：开发签名，Android 7.0+，arm64-v8a / armeabi-v7a / x86_64。
+- [Windows 1.3.8 完整运行包](https://github.com/wliked69/lan-iperf/releases/latest/download/lan-iperf-windows.zip)：解压运行 `lan_iperf.exe`，已附带 iperf3 3.22、DLL 和 C++ 运行库。
+- [安卓 1.3.7 测试 APK](https://github.com/wliked69/lan-iperf/releases/download/v1.3.7/lan-iperf-android-debug.apk)：开发签名，Android 7.0+，arm64-v8a / armeabi-v7a / x86_64。
 - [完整源码包](https://github.com/wliked69/lan-iperf/releases/latest/download/lan-iperf-source.zip)。
 
 1.3.4 两端时长上限为 99999 秒，默认监听、发现和添加设备端口统一为 5201；升级首次正常启动会将旧监听端口恢复为 5201，此后手动修改仍保存。
@@ -11,10 +11,18 @@ Windows / Android 中文图形界面，使用真实 iperf3 协议测量设备之
 保留 1.3.3 安卓服务端修复：等待旧服务进程完全退出后再启动，修复连续连接时原生输出流被关闭导致的崩溃，并显示具体启动错误。
 已在 Android 16 模拟器验证 10 次重启及 5201/5202 切换、连续三轮真实 TCP 上传下载；手机实机仍需验证。
 
+## Windows 指定测速网卡
+
+在 Windows 版的 **测速设置 → 测速网卡** 选择“网卡名 · 本机 IP”，然后点击“开始测速”或“静态延迟测试”。例如电脑同时连着 Wi-Fi 和网线时，可以保持目标设备不变，分别选择两张网卡对比结果。选“自动（系统路由）”恢复默认行为。Android 保持自动选择。
+
+- Windows 使用 iperf3 的 `-B` 和对应的 `-4` / `-6` 绑定源地址。TCP、UDP、下载、上传、多连接和超长测试的每一段都沿用所选地址；静态和负载下的 TCP 延迟探测也绑定该地址。此设置不改变系统路由、服务端监听或设备搜索。
+- 同一网卡有多个 IP 时分开列出。请选择与目标同为 IPv4 或同为 IPv6 的地址；主机名需要能解析到相应的地址类型。不同网卡共用的同一源地址无法唯一指定，列表中不提供。网卡必须能到达目标，绑定源 IP 不能替代系统路由。
+- 选择会保存。网卡断开、改名或地址变化后，原选择不可用时会提示重新选择，不会自动换卡。可点击“本机连接信息”右侧刷新。测速期间不可切换；指定的网卡名和 IP 会写入测速记录和导出的 JSON。
+
 ## 测速与延迟
 
 界面新增“本机连接信息”，每 3 秒自动刷新，也可手动刷新。显示连接类型、网卡名称和系统报告的发送/接收链路速率；Wi-Fi 额外显示信号强度（dBm，Windows 可含质量百分比）、频段、信道、频率及可识别的 Wi-Fi 标准。
-这些是本机网卡信息，不是 iperf3 实测吞吐量，也不是对端设备信息。多网卡分别列出，实际测速路径由系统路由决定；驱动或系统未提供的值显示“系统未提供”。
+这些是本机网卡信息，不是 iperf3 实测吞吐量，也不是对端设备信息。多网卡分别列出；驱动或系统未提供的值显示“系统未提供”。
 Android 新增 Wi-Fi 状态权限，部分设备可能需点击“允许读取 Wi-Fi 详情”并允许附近设备/位置信息权限；Windows 部分版本可能需要在设置中允许位置访问。不读取 GPS、不主动扫描附近热点。
 
 软件启动自动开启服务端（默认 5201）。两端打开新版软件后，等待“服务端已开启”，
@@ -84,14 +92,14 @@ Windows 上的普通单连接 UDP“下载后上传”已通过本机实测；UD
 
 ## 构建
 
-当前开发环境 Flutter 3.47.7 / Dart 3.13.5。Windows 需 Visual Studio 2022 C++ 桌面工作负载和 Windows SDK。
+Windows 1.3.8 使用 Flutter 3.47.6 / Dart 3.13.5 构建，CI 使用 Flutter 3.47.7。Windows 需 Visual Studio 2022 C++ 桌面工作负载和 Windows SDK。建议在纯英文路径中构建。共享的 `pubspec.yaml` 保持安卓版本号，Windows 版本号由构建参数传入。
 Android 需 JDK 17+、SDK 36、NDK 28.2.13676358、CMake 3.22.1。源码固定 Android libiperf3 3.15，许可见 THIRD_PARTY.md。
 
 ```powershell
 flutter pub get
 flutter analyze
 flutter test
-flutter build windows --release
+flutter build windows --release --build-name=1.3.8 --build-number=13
 flutter build apk --release
 .\scripts\build.ps1 -Target windows -IperfDirectory C:\tools\iperf3
 python scripts/package_source.py

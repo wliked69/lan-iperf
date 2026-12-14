@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'adapter_binding.dart';
 import 'chart.dart';
 import 'discovery_dialog.dart';
 import 'discovery.dart';
@@ -93,6 +95,17 @@ class _HomePageState extends State<HomePage> {
   List<TestResult> _history = [];
   List<Sample> _samples = [];
   Device? _device;
+  List<AdapterBinding> _bindings = const [];
+  AdapterBinding? _binding;
+  String? get _bindingError {
+    final binding = _binding;
+    if (binding == null) return null;
+    if (!_bindings.contains(binding)) return '网卡或 IP 已不可用，请重新选择或切换为自动';
+    return binding.errorFor(_device?.host ?? '');
+  }
+
+  bool get _canStart =>
+      _loaded && _device != null && !_busy && _bindingError == null;
   TestResult? _result;
   TestConfig? _current;
   Protocol _protocol = Protocol.tcp;
@@ -181,6 +194,12 @@ class _HomePageState extends State<HomePage> {
             .map((j) => TestResult.fromJson(j as Map<String, dynamic>))
             .toList();
         _binary.text = _prefs!.getString('binary') ?? '';
+        if (Platform.isWindows) {
+          final saved = _prefs!.getStringList('testAdapter');
+          if (saved != null && saved.length == 2) {
+            _binding = AdapterBinding(saved.first, saved.last);
+          }
+        }
         _parallel = _prefs!.getBool('parallel') ?? false;
         _direction =
             [Direction.downloadThenUpload, Direction.download, Direction.upload]
@@ -209,6 +228,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _save() async {
+    if (Platform.isWindows) {
+      final binding = _binding;
+      await _prefs?.setStringList(
+        'testAdapter',
+        binding == null ? [] : [binding.name, binding.address],
+      );
+    }
     await _prefs?.setString(
       'devices',
       jsonEncode(_devices.map((d) => d.toJson()).toList()),
@@ -372,9 +398,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _start() async {
-    if (!_form.currentState!.validate() || _device == null || _busy) return;
+    if (!_canStart || !_form.currentState!.validate()) return;
     final config = TestConfig(
       device: _device!,
+      binding: _binding,
       protocol: _protocol,
       direction: _constantLoad ? _loadDirection : _direction,
       constantLoad: _constantLoad,
@@ -424,6 +451,7 @@ class _HomePageState extends State<HomePage> {
           });
         }
       },
+      binding: config.binding,
       shouldProbe: () =>
           _lastBandwidthSample != null &&
           DateTime.now().difference(_lastBandwidthSample!) <
@@ -495,7 +523,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _staticLatency() async {
-    if (_device == null || _busy) return;
+    if (!_canStart) return;
+    final config = TestConfig(device: _device!, binding: _binding);
     setState(() {
       _showServerResult = false;
       _latencyOnly = true;
@@ -503,7 +532,7 @@ class _HomePageState extends State<HomePage> {
       _samples = [];
       _latencySamples = [];
       _result = null;
-      _current = TestConfig(device: _device!);
+      _current = config;
       _elapsed = 0;
       _error = null;
       _status = '静态 TCP 延迟测试 · 持续运行，点击停止结束';
@@ -526,17 +555,22 @@ class _HomePageState extends State<HomePage> {
       }
     });
     try {
-      await _latency.run(_device!, (sample) {
-        if (mounted) {
-          setState(() {
-            _staticStats!.add(sample);
-            _latencySamples = [..._latencySamples, sample];
-            if (_latencySamples.length > 1200) {
-              _latencySamples.removeRange(0, _latencySamples.length - 1200);
-            }
-          });
-        }
-      }, maxRetainedSamples: 1200);
+      await _latency.run(
+        config.device,
+        (sample) {
+          if (mounted) {
+            setState(() {
+              _staticStats!.add(sample);
+              _latencySamples = [..._latencySamples, sample];
+              if (_latencySamples.length > 1200) {
+                _latencySamples.removeRange(0, _latencySamples.length - 1200);
+              }
+            });
+          }
+        },
+        binding: config.binding,
+        maxRetainedSamples: 1200,
+      );
       if (mounted) {
         setState(() {
           _status = '静态延迟测试已停止';
@@ -607,6 +641,40 @@ class _HomePageState extends State<HomePage> {
       ),
     ),
   );
+
+  Widget _adapterPicker() {
+    final selected = _binding;
+    final missing = selected != null && !_bindings.contains(selected);
+    return DropdownButtonFormField<AdapterBinding>(
+      key: ValueKey<AdapterBinding?>(selected),
+      initialValue: selected,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: '测速网卡',
+        helperText: _bindings.isEmpty ? '暂无可选地址，请刷新本机连接信息' : '仅用于本机发起的带宽和延迟测试',
+        errorText: _bindingError,
+        errorMaxLines: 2,
+      ),
+      items: [
+        const DropdownMenuItem(child: Text('自动（系统路由）')),
+        for (final binding in [..._bindings, if (missing) selected])
+          DropdownMenuItem(
+            value: binding,
+            enabled: !(missing && binding == selected),
+            child: Tooltip(
+              message: binding.label,
+              child: Text(binding.label, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+      ],
+      onChanged: _busy || !_loaded
+          ? null
+          : (binding) {
+              setState(() => _binding = binding);
+              unawaited(_persist());
+            },
+    );
+  }
 
   Widget _settings() => _panel(
     '测速设置',
@@ -735,6 +803,10 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
+          if (Platform.isWindows) ...[
+            const SizedBox(height: 10),
+            _adapterPicker(),
+          ],
           const SizedBox(height: 10),
           SegmentedButton<Protocol>(
             segments: const [
@@ -898,7 +970,7 @@ class _HomePageState extends State<HomePage> {
           ],
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: !_loaded || _device == null || _busy ? null : _start,
+            onPressed: _canStart ? _start : null,
             icon: const Icon(Icons.play_arrow),
             label: const Padding(
               padding: EdgeInsets.all(12),
@@ -907,9 +979,7 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
-            onPressed: !_loaded || _device == null || _busy
-                ? null
-                : _staticLatency,
+            onPressed: _canStart ? _staticLatency : null,
             icon: const Icon(Icons.network_check),
             label: const Text('静态延迟测试'),
           ),
@@ -992,6 +1062,14 @@ class _HomePageState extends State<HomePage> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (config?.binding != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Text(
+                '测速网卡：${config!.binding!.label}',
+                style: const TextStyle(color: Color(0xff38dcc0)),
+              ),
+            ),
           Wrap(
             spacing: 20,
             runSpacing: 18,
@@ -1184,6 +1262,7 @@ class _HomePageState extends State<HomePage> {
             subtitle: Text(
               '${result.config.protocol.name.toUpperCase()} · '
               '${result.config.device.host}:${result.config.device.port}\n'
+              '${result.config.binding == null ? '' : '${result.config.binding!.label}\n'}'
               '${result.at.toLocal().toString().split('.').first}',
             ),
             trailing: const Icon(Icons.chevron_right),
@@ -1262,7 +1341,15 @@ class _HomePageState extends State<HomePage> {
                   style: TextStyle(color: Color(0xffa9b9d4)),
                 ),
                 const SizedBox(height: 26),
-                const ConnectionInfoPanel(),
+                ConnectionInfoPanel(
+                  onBindingsChanged: Platform.isWindows
+                      ? (bindings) {
+                          if (!listEquals(_bindings, bindings)) {
+                            setState(() => _bindings = bindings);
+                          }
+                        }
+                      : null,
+                ),
                 const SizedBox(height: 20),
                 if (constraints.maxWidth >= 960)
                   Row(

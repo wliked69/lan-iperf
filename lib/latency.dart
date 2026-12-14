@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'adapter_binding.dart';
 import 'model.dart';
 import 'latency_model.dart';
 
@@ -7,15 +8,25 @@ typedef TcpLatencyProbe =
     Future<double?> Function(Device device, Duration timeout);
 
 class LatencyEngine {
-  LatencyEngine({TcpLatencyProbe? probe}) : _probe = probe ?? tcpProbe;
-  final TcpLatencyProbe _probe;
+  LatencyEngine({TcpLatencyProbe? probe}) : _probe = probe;
+  final TcpLatencyProbe? _probe;
   Completer<void>? _cancel;
   bool get busy => _cancel != null;
-  static Future<double?> tcpProbe(Device device, Duration timeout) async {
+  static Future<double?> tcpProbe(
+    Device device,
+    Duration timeout, {
+    AdapterBinding? binding,
+  }) async {
     Socket? socket;
     final watch = Stopwatch()..start();
     try {
-      socket = await Socket.connect(device.host, device.port, timeout: timeout);
+      final host = binding?.targetHost(device.host) ?? device.host;
+      socket = await Socket.connect(
+        binding != null && host.contains('%') ? InternetAddress(host) : host,
+        device.port,
+        sourceAddress: binding?.address,
+        timeout: timeout,
+      );
       watch.stop();
       return watch.elapsedMicroseconds / 1000;
     } on SocketException {
@@ -28,6 +39,7 @@ class LatencyEngine {
   Future<List<LatencySample>> run(
     Device device,
     void Function(LatencySample) onSample, {
+    AdapterBinding? binding,
     int? count,
     int? maxRetainedSamples,
     bool Function()? shouldProbe,
@@ -35,6 +47,11 @@ class LatencyEngine {
     Duration timeout = const Duration(milliseconds: 800),
   }) async {
     if (busy) throw StateError('已有延迟测试正在运行');
+    final bindingError = binding?.errorFor(device.host);
+    if (bindingError != null) throw FormatException(bindingError);
+    final probe =
+        _probe ??
+        (device, timeout) => tcpProbe(device, timeout, binding: binding);
     final cancel = Completer<void>();
     _cancel = cancel;
     final elapsed = Stopwatch()..start();
@@ -52,7 +69,7 @@ class LatencyEngine {
         final tick = Stopwatch()..start();
         double? ms;
         try {
-          ms = await _probe(device, timeout);
+          ms = await probe(device, timeout);
         } catch (_) {
           ms = null;
         }

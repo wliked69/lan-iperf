@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'adapter_binding.dart';
 import 'discovery.dart';
 
 class ConnectionDetails {
@@ -10,6 +11,14 @@ class ConnectionDetails {
   String get name => data['name'] as String? ?? '网络';
   String get type => data['type'] as String? ?? 'other';
   bool get wifi => type == 'wifi';
+  Iterable<AdapterBinding> get bindings {
+    final addresses = data['addresses'] as List? ?? [data['address']];
+    return addresses
+        .whereType<String>()
+        .map((ip) => AdapterBinding(name, ip))
+        .where((binding) => binding.errorFor('') == null);
+  }
+
   String get typeLabel => switch (type) {
     'wifi' => 'Wi-Fi',
     'ethernet' => '以太网',
@@ -75,7 +84,8 @@ class ConnectionDetails {
 }
 
 class ConnectionInfoPanel extends StatefulWidget {
-  const ConnectionInfoPanel({super.key});
+  const ConnectionInfoPanel({super.key, this.onBindingsChanged});
+  final ValueChanged<List<AdapterBinding>>? onBindingsChanged;
   @override
   State<ConnectionInfoPanel> createState() => _ConnectionInfoPanelState();
 }
@@ -130,6 +140,22 @@ class _ConnectionInfoPanelState extends State<ConnectionInfoPanel>
           _rows = rows;
           _error = null;
         });
+        if (widget.onBindingsChanged != null) {
+          // -B cannot distinguish adapters that share a source address.
+          final unique = <String, AdapterBinding?>{};
+          for (final binding in rows.expand((row) => row.bindings).toSet()) {
+            unique.update(
+              binding.address,
+              (_) => null,
+              ifAbsent: () => binding,
+            );
+          }
+          final choices = unique.values.whereType<AdapterBinding>();
+          widget.onBindingsChanged!([
+            ...choices.where((b) => !b.ipv6),
+            ...choices.where((b) => b.ipv6),
+          ]);
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -139,6 +165,7 @@ class _ConnectionInfoPanelState extends State<ConnectionInfoPanel>
               ? e.message ?? '连接信息暂不可用'
               : '连接信息暂不可用';
         });
+        widget.onBindingsChanged?.call(const []);
       }
     } finally {
       _reading = false;
@@ -235,9 +262,11 @@ class _ConnectionInfoPanelState extends State<ConnectionInfoPanel>
               ),
             ),
           const SizedBox(height: 6),
-          const Text(
-            '每 3 秒更新。链路速率是系统报告的连接速率，不是 iperf3 实测速率；多网卡分别列出，实际测速路径由系统路由决定。',
-            style: TextStyle(fontSize: 12, color: Colors.white60),
+          Text(
+            widget.onBindingsChanged == null
+                ? '每 3 秒更新。链路速率是系统报告的连接速率，不是 iperf3 实测速率；多网卡分别列出，实际测速路径由系统路由决定。'
+                : '每 3 秒更新。链路速率不是实测吞吐量。多网卡时，可在“测速设置”中指定本机网卡和 IP。',
+            style: const TextStyle(fontSize: 12, color: Colors.white60),
           ),
         ],
       ),

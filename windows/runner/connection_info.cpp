@@ -1,9 +1,9 @@
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <wlanapi.h>
 #include <vector>
-#include <cstdio>
 #include <cstring>
 #include "network_discovery.h"
 #include "utils.h"
@@ -101,16 +101,30 @@ flutter::EncodableList ReadConnectionInfo(uint32_t* error) {
     // NDIS reports negotiated link speeds in bits/s, not measured throughput.
     if (adapter->TransmitLinkSpeed != ~0ULL) Put(row, "txMbps", adapter->TransmitLinkSpeed / 1000000.0);
     if (adapter->ReceiveLinkSpeed != ~0ULL) Put(row, "rxMbps", adapter->ReceiveLinkSpeed / 1000000.0);
+    // Discovery only uses private IPv4 subnets. A client can bind any usable
+    // unicast address, including secondary addresses and IPv6 on the same NIC.
+    flutter::EncodableList addresses;
     for (auto address = adapter->FirstUnicastAddress; address; address = address->Next) {
-      if (!address->Address.lpSockaddr || address->Address.lpSockaddr->sa_family != AF_INET) continue;
-      const auto ip = reinterpret_cast<const sockaddr_in*>(address->Address.lpSockaddr);
-      const auto bytes = reinterpret_cast<const unsigned char*>(&ip->sin_addr);
-      char text[16];
-      snprintf(text, sizeof(text), "%u.%u.%u.%u", static_cast<unsigned>(bytes[0]),
-          static_cast<unsigned>(bytes[1]), static_cast<unsigned>(bytes[2]), static_cast<unsigned>(bytes[3]));
-      row[Value("address")] = Value(text);
-      break;
+      const auto sa = address->Address.lpSockaddr;
+      if (!sa || address->DadState != IpDadStatePreferred) continue;
+      char text[INET6_ADDRSTRLEN] = {};
+      if (sa->sa_family == AF_INET) {
+        const auto ip = reinterpret_cast<const sockaddr_in*>(sa);
+        if (!InetNtopA(AF_INET, &ip->sin_addr, text, sizeof(text))) continue;
+        addresses.emplace_back(std::string(text));
+        if (!row.count(Value("address"))) row[Value("address")] = Value(text);
+      } else if (sa->sa_family == AF_INET6) {
+        const auto ip = reinterpret_cast<const sockaddr_in6*>(sa);
+        if (!InetNtopA(AF_INET6, &ip->sin6_addr, text, sizeof(text))) continue;
+        std::string literal(text);
+        if (IN6_IS_ADDR_LINKLOCAL(&ip->sin6_addr)) {
+          literal += "%" + std::to_string(adapter->Ipv6IfIndex);
+        }
+        addresses.emplace_back(literal);
+      }
     }
+    if (!addresses.empty() && !row.count(Value("address"))) row[Value("address")] = addresses.front();
+    row[Value("addresses")] = Value(addresses);
     if (wifi) {
       GUID guid{};
       if (wlan && ConvertInterfaceLuidToGuid(&adapter->Luid, &guid) == NO_ERROR) ReadWifi(wlan, guid, row);
